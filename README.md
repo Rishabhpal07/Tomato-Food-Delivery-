@@ -1,9 +1,10 @@
 # Tomato Food Delivery Backend
 
 Tomato is a TypeScript modular monolith for a food-delivery assignment. The API
-server and BullMQ worker are separate processes. PostgreSQL is the source of
-truth for orders and assignment; Redis is used for rider geolocation, pub/sub,
-and BullMQ.
+server and BullMQ worker are separate processes; `npm start` supervises both
+for single-service deployments, while they can also be run independently.
+PostgreSQL is the source of truth for orders and assignment; Redis is used for
+rider geolocation, pub/sub, and BullMQ.
 
 ## Requirements
 
@@ -140,14 +141,17 @@ npm run build
 
 ## Deployment
 
-Provide the same `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `REDIS_URL`, JWT
-secret, payment webhook secret, and required feature flags to both API and
-worker. In the submission environment enable the evaluation endpoint with
-`ENABLE_EVAL_ENDPOINT=true`. Use a managed Redis service reachable from both
-processes; do not use `localhost` for a remote deployment. Keep the worker as a
-separate process/service from the API.
+Provide the same `DATABASE_URL`, `REDIS_URL`, JWT secret, payment webhook
+secret, and required feature flags to the API and worker. In the submission
+environment enable the evaluation endpoint with `ENABLE_EVAL_ENDPOINT=true`.
+Use a managed Redis service reachable from both processes; do not use
+`localhost` for a remote deployment.
 
-Build and deploy the API:
+For one Render Web Service, build the project and use `npm start`. The
+orchestrator starts `node dist/index.js` and `node dist/worker.js` as child
+processes, forwards SIGTERM/SIGINT for graceful shutdown, and stops the sibling
+with a non-zero exit if either child exits unexpectedly. Use this mode instead
+of starting a separate worker service for the same queue.
 
 ```sh
 npm ci
@@ -157,8 +161,16 @@ npm run build
 npm start
 ```
 
-Build and deploy the worker as a separate service using the same source,
-database and Redis configuration:
+For deployments that intentionally use separate services, start the API
+directly and run the worker separately. Do not combine `npm start` with another
+worker service against the same queue:
+
+```sh
+npm ci
+npx prisma generate
+npm run build
+node dist/index.js
+```
 
 ```sh
 npm ci
@@ -168,10 +180,12 @@ npm run worker
 ```
 
 `prisma migrate deploy` applies checked-in migrations; do not use `migrate reset`
-against a submission database. The Docker build generates Prisma Client, and
-the image's default command starts the API. Docker Compose starts a separate
-worker container with `npm run worker`. The API health check is `/readyz`;
-`/healthz` remains a liveness-only check. Swagger UI is served at `/docs`.
+against a submission database. The Docker build generates Prisma Client and
+copies the complete `dist` directory; its default command uses `npm start` to
+run both processes. Docker Compose overrides the API container command to run
+only `node dist/index.js` and starts one worker container with `npm run worker`.
+The API health check is `/readyz`; `/healthz` remains a liveness-only check.
+Swagger UI is served at `/docs`.
 
 ## Evaluation endpoint
 
