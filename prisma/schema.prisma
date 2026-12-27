@@ -1,0 +1,263 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  RESTAURANT
+  RIDER
+  ADMIN
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+model User {
+  id                 Int                  @id @default(autoincrement())
+  email              String               @unique
+  name               String?
+  passwordHash       String
+  role               Role                 @default(CUSTOMER)
+  createdAt          DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime             @default(now()) @updatedAt @db.Timestamptz(3)
+  simulationRunId    String?              @db.Uuid
+  customer           Customer?
+  restaurant         Restaurant?
+  rider              Rider?
+  idempotencyRecords IdempotencyRecord[]
+  orderStatusChanges OrderStatusHistory[]
+
+  @@index([role])
+  @@index([simulationRunId])
+}
+
+model Customer {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  orders    Order[]
+}
+
+model Restaurant {
+  id        Int        @id @default(autoincrement())
+  userId    Int        @unique
+  name      String
+  address   String
+  latitude  Decimal    @db.Decimal(9, 6)
+  longitude Decimal    @db.Decimal(9, 6)
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(3)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  orders    Order[]
+  menuItems MenuItem[]
+
+  @@index([isActive, latitude, longitude])
+}
+
+model MenuItem {
+  id           Int         @id @default(autoincrement())
+  restaurantId Int
+  name         String
+  description  String?
+  price        Decimal     @db.Decimal(10, 2)
+  isAvailable  Boolean     @default(true)
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @db.Timestamptz(3)
+  simulationRunId String?  @db.Uuid
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orderItems   OrderItem[]
+
+  @@index([restaurantId, isAvailable])
+  @@index([restaurantId, name])
+  @@index([simulationRunId])
+}
+
+model Rider {
+  id                Int       @id @default(autoincrement())
+  userId            Int       @unique
+  capacity          Int       @default(1)
+  isAvailable       Boolean   @default(false)
+  lastSeenAt        DateTime? @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  assignedOrders Order[]
+  dispatchOffers DispatchOffer[]
+
+  @@index([isAvailable, lastSeenAt])
+}
+
+model Order {
+  id                 Int                  @id @default(autoincrement())
+  customerId         Int
+  restaurantId       Int
+  riderId            Int?
+  status             OrderStatus          @default(PLACED)
+  total              Decimal              @db.Decimal(10, 2)
+  currency           String               @default("INR") @db.Char(3)
+  deliveryAddress    String
+  deliveryLatitude   Decimal              @db.Decimal(9, 6)
+  deliveryLongitude  Decimal              @db.Decimal(9, 6)
+  cancellationReason String?
+  cancelledAt        DateTime?            @db.Timestamptz(3)
+  createdAt          DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime             @updatedAt @db.Timestamptz(3)
+  simulationRunId    String?              @db.Uuid
+  customer           Customer             @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  restaurant         Restaurant           @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  rider              Rider?               @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  items              OrderItem[]
+  payments           Payment[]
+  dispatchOffers     DispatchOffer[]
+  statusHistory      OrderStatusHistory[]
+
+  @@index([customerId, createdAt])
+  @@index([restaurantId, status, createdAt])
+  @@index([riderId, status])
+  @@index([status, createdAt])
+  @@index([simulationRunId, status])
+}
+
+model OrderItem {
+  id         Int       @id @default(autoincrement())
+  orderId    Int
+  name       String
+  quantity   Int
+  unitPrice  Decimal   @db.Decimal(10, 2)
+  menuItemId Int?
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem   MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([menuItemId])
+}
+
+model OrderStatusHistory {
+  id         Int          @id @default(autoincrement())
+  orderId    Int
+  fromStatus OrderStatus?
+  toStatus   OrderStatus
+  changedAt  DateTime     @default(now()) @db.Timestamptz(3)
+  changedBy  Int?
+  order      Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor      User?        @relation(fields: [changedBy], references: [id], onDelete: SetNull)
+
+  @@index([orderId, changedAt])
+  @@index([changedBy, changedAt])
+}
+
+model Payment {
+  id                Int            @id @default(autoincrement())
+  orderId           Int
+  provider          String
+  providerPaymentId String?
+  status            PaymentStatus  @default(PENDING)
+  amount            Decimal        @db.Decimal(10, 2)
+  currency          String         @default("INR") @db.Char(3)
+  createdAt         DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @db.Timestamptz(3)
+  order             Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  webhookEvents     WebhookEvent[]
+
+  @@unique([provider, providerPaymentId])
+  @@index([orderId, createdAt])
+  @@index([status, createdAt])
+}
+
+model WebhookEvent {
+  id              Int       @id @default(autoincrement())
+  provider        String
+  providerEventId String
+  eventType       String
+  payload         Json
+  receivedAt      DateTime  @default(now()) @db.Timestamptz(3)
+  processedAt     DateTime? @db.Timestamptz(3)
+  paymentId       Int?
+  simulationRunId String?   @db.Uuid
+  payment         Payment?  @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, providerEventId])
+  @@index([processedAt, receivedAt])
+  @@index([paymentId])
+  @@index([simulationRunId])
+}
+
+model DispatchOffer {
+  id          Int         @id @default(autoincrement())
+  orderId     Int
+  riderId     Int
+  status      OfferStatus @default(PENDING)
+  offeredAt   DateTime    @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime    @db.Timestamptz(3)
+  respondedAt DateTime?   @db.Timestamptz(3)
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  rider       Rider       @relation(fields: [riderId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, riderId])
+  @@index([orderId, status, expiresAt])
+  @@index([riderId, status, expiresAt])
+}
+
+model OutboxEvent {
+  id            Int       @id @default(autoincrement())
+  aggregateType String
+  aggregateId   String
+  eventType     String
+  simulationRunId String?  @db.Uuid
+  payload       Json
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  publishedAt   DateTime? @db.Timestamptz(3)
+  attempts      Int       @default(0)
+  lastError     String?
+
+  @@index([publishedAt, createdAt])
+  @@index([aggregateType, aggregateId, createdAt])
+  @@index([simulationRunId, publishedAt, id])
+}
+
+model IdempotencyRecord {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  scope       String
+  key         String
+  requestHash String
+  response    Json?
+  statusCode  Int?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime @db.Timestamptz(3)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, scope, key])
+  @@index([expiresAt])
+}
